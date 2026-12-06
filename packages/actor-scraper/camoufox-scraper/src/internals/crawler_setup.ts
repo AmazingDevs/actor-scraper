@@ -25,12 +25,17 @@ import { browserTools, constants as scraperToolsConstants, createContext, tools 
 
 import type { Input } from './consts.js';
 import { ProxyRotation } from './consts.js';
+import { remoteBrowserCrawlerOptions, remoteModeFromEnv } from './remote-browser.js';
 
 const SESSION_STORE_NAME = 'APIFY-PLAYWRIGHT-SCRAPER-SESSION-STORE';
 const REQUEST_QUEUE_INIT_FLAG_KEY = 'REQUEST_QUEUE_INITIALIZED';
 
 const { META_KEY, DEVTOOLS_TIMEOUT_SECS, SESSION_MAX_USAGE_COUNTS } = scraperToolsConstants;
-const SCHEMA = JSON.parse(await readFile(new URL('../../INPUT_SCHEMA.json', import.meta.url), 'utf8'));
+// Off the Apify platform the input is checked locally with Ajv, which cannot resolve the schema's remote
+// `$schema` URL; the meta-schema reference is for editors only, so it is left out of the local check.
+const { $schema: _metaSchema, ...SCHEMA } = JSON.parse(
+    await readFile(new URL('../../INPUT_SCHEMA.json', import.meta.url), 'utf8'),
+);
 
 /**
  * Holds all the information necessary for constructing a crawler
@@ -180,6 +185,28 @@ export class CrawlerSetup implements CrawlerSetupOptions {
     async createCrawler() {
         await this.initPromise;
 
+        const remoteBrowser = remoteModeFromEnv();
+        const browserOptions: Pick<PlaywrightCrawlerOptions, 'launchContext' | 'browserPoolOptions'> = remoteBrowser
+            ? remoteBrowserCrawlerOptions(remoteBrowser, this.input)
+            : {
+                  launchContext: {
+                      launcher: firefox,
+                      launchOptions: await launchOptions({
+                          ...this.input,
+                          humanize: this.input.humanize ? Number(this.input.humanize) : 0,
+                      }),
+                      // `firefox` and @crawlee/playwright's PlaywrightLaunchContext resolve to two different
+                      // playwright-core copies (camoufox pins playwright 1.62.1 to match its base image,
+                      // while the rest of the workspace is held on 1.61.1), so the BrowserType identities don't
+                      // line up. This is a workspace dual-install, not a camoufox-js/crawlee issue.
+                  } as unknown as PlaywrightLaunchContext,
+              };
+        if (remoteBrowser) {
+            log.info(
+                `Using the remote Camoufox browser behind the camofox gate at ${new URL(remoteBrowser.endpoint).host}.`,
+            );
+        }
+
         const options: PlaywrightCrawlerOptions = {
             requestHandler: this._requestHandler.bind(this),
             requestQueue: this.requestQueue,
@@ -194,17 +221,7 @@ export class CrawlerSetup implements CrawlerSetupOptions {
             proxyConfiguration: (await Actor.createProxyConfiguration(
                 this.input.proxyConfiguration,
             )) as any as ProxyConfiguration,
-            launchContext: {
-                launcher: firefox,
-                launchOptions: await launchOptions({
-                    ...this.input,
-                    humanize: this.input.humanize ? Number(this.input.humanize) : 0,
-                }),
-                // `firefox` and @crawlee/playwright's PlaywrightLaunchContext resolve to two different
-                // playwright-core copies (camoufox pins playwright 1.62.1 to match its base image,
-                // while the rest of the workspace is held on 1.61.1), so the BrowserType identities don't
-                // line up. This is a workspace dual-install, not a camoufox-js/crawlee issue.
-            } as unknown as PlaywrightLaunchContext,
+            ...browserOptions,
             useSessionPool: true,
             persistCookiesPerSession: true,
             sessionPoolOptions: {

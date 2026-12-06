@@ -639,6 +639,78 @@ To skip the `#error` and `#debug` metadata fields from the results and not inclu
 To get the results in other formats, set the `format` query parameter to `xml`, `xlsx`, `csv`, `html`, etc.
 For more information, see [Datasets](https://apify.com/docs/storage#dataset) in documentation or the [Get dataset items](https://apify.com/docs/api/v2#/reference/datasets/item-collection) endpoint in the Apify API reference.
 
+## Remote browser mode (camofox gate)
+
+This fork can drive a Camoufox browser that runs in a separate, locked-down container behind a camofox
+gate, instead of launching Camoufox inside the Actor. The gate speaks Playwright's own browser-server
+protocol, so the Actor connects with `firefox.connect()` and everything after that is plain Playwright.
+
+Fork base: `apify/actor-scraper` master at `52dbdcf49f0c2e2c34e75ab0b8a9a5f0a1bf7e38` (2026-12-02).
+Sync with upstream by merging, never by rebasing: `git fetch upstream && git merge upstream/master`.
+
+### Switching it on
+
+Set both environment variables. With neither set, the Actor launches Camoufox locally as before; setting
+only one of them is an error.
+
+| Variable              | Example                         | Meaning                                         |
+| --------------------- | ------------------------------- | ----------------------------------------------- |
+| `CAMOFOX_WS_ENDPOINT` | `ws://camofox:9377/playwright`  | The gate's Playwright endpoint (`ws` or `wss`). |
+| `CAMOFOX_ACCESS_KEY`  | the deployment's access key     | Sent as `Authorization: Bearer <key>`.          |
+
+The gate is reachable only from the internal control network of its deployment (`browser-ctl`), so the
+Actor must run on the same Docker host, in a container attached to that network and admitted by the host
+firewall as the gate's consumer. It cannot run this way on the Apify platform.
+
+```bash
+docker build -f packages/actor-scraper/camoufox-scraper/Dockerfile -t camoufox-scraper-remote .
+docker run --rm --network <compose project>_browser-ctl \
+    -e CAMOFOX_WS_ENDPOINT=ws://camofox:9377/playwright -e CAMOFOX_ACCESS_KEY \
+    -v "$PWD/storage:/home/myuser/storage" camoufox-scraper-remote
+```
+
+Put the input in `storage/key_value_stores/default/INPUT.json`. A run outside Docker works the same way:
+`pnpm --filter actor-camoufox-scraper... build`, then `node dist/main.js` from the Actor folder.
+
+### How it behaves
+
+- **One gate connection is one browser.** The gate launches a fresh Camoufox for each connection and destroys
+  it, its virtual display and its profile when the connection closes. Pages are incognito contexts of that
+  browser.
+- **Camoufox options** from the input (`os`, `humanize`, `locale`, `fonts`, `custom_fonts_only`, `block_*`,
+  `disable_coop`, `enable_cache`, `debug`) are sent to the gate, which launches Camoufox with them.
+  `headless: false` runs the browser on the gate's virtual display.
+- **GeoIP is not available.** The gate has no GeoIP database, so the Actor refuses `geoip: true` at start.
+  Set `locale` instead.
+- **Proxies.** The session's proxy URL, with its credentials, goes to the gate with the launch, and the browser
+  sends all of its traffic through it. Because the proxy is fixed at launch, each proxy URL gets its own
+  browser, so proxy rotation means more browsers. The proxy must be reachable from the gate's egress network:
+  the host firewall lets the browser reach public addresses only, never the host, the LAN or private ranges.
+- **Capacity.** The gate runs at most `CAMOFOX_MAX_BROWSERS` browsers (6 by default). When it is full, the Actor
+  waits and retries every 5 seconds for up to 90 seconds before the launch fails. Keep `maxConcurrency` and
+  proxy rotation within what the gate allows.
+- **Refusals stop the run.** Like a local launch failure, a wrong key (401), a refused option (400) or a
+  Playwright version mismatch (428) ends the crawl with the gate's answer in the error.
+- **Playwright lock-step.** The gate runs Playwright 1.62.1 and accepts 1.62.x clients only. This Actor pins
+  `playwright` 1.62.1; move it only together with the gate's base image.
+
+### Tests
+
+- `test/camoufox-scraper/remote-browser.test.ts`: the pure parts (environment, option mapping, proxy, headers,
+  the Crawlee hooks).
+- `test/camoufox-scraper/remote-browser-crawler.test.ts`: a real `PlaywrightCrawler` against a real HTTP server
+  standing in the gate's place, which records what the Actor puts on the wire and answers with the gate's
+  refusals.
+- `test/camoufox-scraper/remote-gate.e2e.test.ts`: the built Actor crawls a local fixture site through a
+  credentialed proxy, against a real running gate. It runs only when `CAMOFOX_E2E_WS_ENDPOINT` and
+  `CAMOFOX_E2E_ACCESS_KEY` point at a gate (otherwise it is reported as skipped):
+
+```bash
+pnpm --filter actor-camoufox-scraper... build
+CAMOFOX_E2E_WS_ENDPOINT=ws://127.0.0.1:<gate port>/playwright CAMOFOX_E2E_ACCESS_KEY=<key> \
+    pnpm exec vitest run test/camoufox-scraper
+```
+
 ## Additional Resources
 
 That's it! You might also want to check out these other resources:
