@@ -245,7 +245,7 @@ interface BrowserControllerLike {
  * The context also gets `viewport: null`: the window size is the one Camoufox spoofs, and the served
  * Camoufox build rejects any context that sets a viewport (its Juggler protocol lacks `isMobile`).
  */
-export function keepRemoteContextOnLaunchProxy(
+export function prepareRemoteContext(
     _pageId: string,
     browserController: BrowserControllerLike,
     pageOptions?: { proxy?: unknown; viewport?: unknown },
@@ -282,7 +282,7 @@ export function remoteBrowserCrawlerOptions(
             // Camoufox builds its own fingerprint inside the browser.
             useFingerprints: false,
             preLaunchHooks: [moveProxyIntoRemoteLaunch],
-            prePageCreateHooks: [keepRemoteContextOnLaunchProxy],
+            prePageCreateHooks: [prepareRemoteContext],
         },
     };
 }

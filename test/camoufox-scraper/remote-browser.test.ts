@@ -4,7 +4,7 @@ import {
     camoufoxOptionsFromInput,
     createRemoteLauncher,
     isGateAtCapacity,
-    keepRemoteContextOnLaunchProxy,
+    prepareRemoteContext,
     moveProxyIntoRemoteLaunch,
     remoteConnectHeaders,
     remoteModeFromEnv,
@@ -237,7 +237,7 @@ describe('moveProxyIntoRemoteLaunch()', () => {
     });
 });
 
-describe('keepRemoteContextOnLaunchProxy()', () => {
+describe('prepareRemoteContext()', () => {
     it('removes the client-side proxy and the gate options before the context is created', () => {
         const launchOptions: Record<string, unknown> = {
             camofoxRemote: { headless: true, proxy: { server: 'http://p:1', password: 'x' } },
@@ -246,7 +246,7 @@ describe('keepRemoteContextOnLaunchProxy()', () => {
         };
         const pageOptions: { proxy?: unknown } = { proxy: { server: 'http://p:1', username: 'u', password: 'x' } };
 
-        keepRemoteContextOnLaunchProxy('page-1', { launchContext: { launchOptions } }, pageOptions);
+        prepareRemoteContext('page-1', { launchContext: { launchOptions } }, pageOptions);
 
         expect(launchOptions).toEqual({ ignoreHTTPSErrors: true, viewport: null });
         expect('proxy' in pageOptions).toBe(true);
@@ -256,7 +256,7 @@ describe('keepRemoteContextOnLaunchProxy()', () => {
     it('opens every context with the window size Camoufox spoofs, even without page options', () => {
         const browserController: { launchContext: { launchOptions?: object } } = { launchContext: {} };
 
-        keepRemoteContextOnLaunchProxy('page-1', browserController);
+        prepareRemoteContext('page-1', browserController);
 
         expect(browserController.launchContext.launchOptions).toEqual({ viewport: null });
     });
@@ -264,7 +264,7 @@ describe('keepRemoteContextOnLaunchProxy()', () => {
     it('overrides a viewport passed with the page options', () => {
         const pageOptions: { viewport?: unknown } = { viewport: { width: 800, height: 600 } };
 
-        keepRemoteContextOnLaunchProxy('page-1', { launchContext: { launchOptions: {} } }, pageOptions);
+        prepareRemoteContext('page-1', { launchContext: { launchOptions: {} } }, pageOptions);
 
         expect(pageOptions.viewport).toBeNull();
     });
